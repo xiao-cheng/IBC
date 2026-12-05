@@ -90,6 +90,7 @@ public abstract class LoginManager {
                 break;
             case LOGGED_IN:
                 Utils.logToConsole("Login has completed");
+                QsWindowTidy.loginCompleted();   // quantshop fork
                 if (shutdownAfterTimeTask != null) {
                     shutdownAfterTimeTask.cancel(false);
                     shutdownAfterTimeTask = null;

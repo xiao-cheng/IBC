@@ -342,6 +342,7 @@ public class IbcTws {
         windowHandlers.add(new ResetOrderIdConfirmationDialogHandler());
         windowHandlers.add(new ReconnectDataOrAccountConfirmationDialogHandler());
         windowHandlers.add(new GatewayDialogHandler());
+        windowHandlers.add(new QsWindowTidy.ExitSessionWarningHandler());   // quantshop fork
         return windowHandlers;
     }
     
@@ -528,6 +529,13 @@ public class IbcTws {
             startGateway();
         } else {
             startTws();
+        }
+
+        // quantshop fork: on an auto-restart the settings applied at the cold start are still in force
+        // (Gateway reloads them), so do not open the Configuration dialog again.
+        if (SessionManager.isRestart() && Settings.settings().getBoolean("SkipConfigOnAutoRestart", false)) {
+            Utils.logToConsole("Auto-restart: skipping configuration tasks (SkipConfigOnAutoRestart=yes)");
+            return;
         }
 
         configureResetOrderIdsAtStart();
