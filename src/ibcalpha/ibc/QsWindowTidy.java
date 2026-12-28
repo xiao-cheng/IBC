@@ -7,6 +7,9 @@ package ibcalpha.ibc;
 import java.awt.Frame;
 import java.awt.Window;
 import java.awt.event.WindowEvent;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JFrame;
 
@@ -16,7 +19,9 @@ import javax.swing.JFrame;
  * 1. HideExitSessionWarning=yes: Gateway shows an "Exit Session Setting" countdown frame for the
  *    five minutes before the daily auto-restart (and re-shows it about every 30 seconds). Nobody
  *    needs to click it: the restart is driven by Gateway's own countdown thread, not by the frame.
- *    This handler hides the frame each time Gateway shows it. The restart still happens on time.
+ *    This handler hides the frame the first time Gateway shows it and takes it out of the countdown's
+ *    listener set, so Gateway never shows it again (hiding alone made it flash every 30 seconds).
+ *    The restart still happens on time.
  *
  * 2. ReleaseHiddenLoginFrame=yes: after login, Gateway hides its login frame with setVisible(false),
  *    but under Xwayland the native window sometimes stays mapped: a dead, non-interactive copy of
@@ -70,10 +75,40 @@ final class QsWindowTidy {
                     || SwingUtils.findButton(w, "Paper Log In") != null);
     }
 
+    /**
+     * The frame holds a reference to the countdown (a Runnable), which keeps a HashSet of the listeners
+     * it shows and raises every 30 seconds. Remove the frame from that set. Matched by type, not by name,
+     * because Gateway's names are obfuscated and change between versions. The countdown locks on the set.
+     */
+    static boolean detachFromCountdown(Window frame) {
+        boolean removed = false;
+        try {
+            for (Field ref : frame.getClass().getDeclaredFields()) {
+                if (Modifier.isStatic(ref.getModifiers()) || !Runnable.class.isAssignableFrom(ref.getType())) continue;
+                ref.setAccessible(true);
+                Object countdown = ref.get(frame);
+                if (countdown == null) continue;
+                for (Field f : countdown.getClass().getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers()) || f.getType() != HashSet.class) continue;
+                    f.setAccessible(true);
+                    HashSet<?> listeners = (HashSet<?>) f.get(countdown);
+                    if (listeners == null) continue;
+                    synchronized (listeners) {
+                        removed |= listeners.remove(frame);
+                    }
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Utils.logToConsole("Exit Session Setting: " + e);
+        }
+        return removed;
+    }
+
     /** Window handler for Gateway's "Exit Session Setting" pre-restart countdown frame. */
     static final class ExitSessionWarningHandler implements WindowHandler {
         private Window warningFrame;
         private boolean logged;
+        private boolean detached;
 
         @Override
         public boolean filterEvent(Window window, int eventId) {
@@ -89,6 +124,12 @@ final class QsWindowTidy {
                 logged = true;
             }
             window.setVisible(false);
+            if (!detached) {
+                detached = detachFromCountdown(window);
+                Utils.logToConsole(detached
+                        ? "Exit Session Setting countdown will not be shown again"
+                        : "Exit Session Setting countdown could not be detached; hiding it each time instead");
+            }
         }
 
         @Override
